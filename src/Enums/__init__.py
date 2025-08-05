@@ -1,1 +1,1 @@
-from Enums.Response import ResponseSignal
+from enums.Response import ResponseSignal
