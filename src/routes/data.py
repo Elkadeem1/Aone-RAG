@@ -1,11 +1,15 @@
-from fastapi import FastAPI, APIRouter, Depends, UploadFile, status
+from fastapi import FastAPI, APIRouter, Depends, UploadFile, status, Request, Query
 from fastapi.responses import JSONResponse
 from controllers import DataController, ProjectController
 from helpers.config import get_settings, Settings
-from Enums import ResponseSignal
+from enums import ResponseSignal
 import aiofiles
 import logging
 import os
+from bson import ObjectId
+from helpers.file_reader import extract_text_from_file
+from helpers.chunker import split_text_into_chunks
+from controllers.DataController import DataController
 
 
 logger = logging.getLogger("uvicorn.error")
@@ -16,7 +20,7 @@ data_router = APIRouter(
 )
 
 @data_router.post("/upload/{project_id}")
-async def upload_data(project_id: str, file: UploadFile,
+async def upload_data(request: Request, project_id: str, file: UploadFile,
                       app_settings: Settings = Depends(get_settings)):
     data_controller= DataController()
 
@@ -37,6 +41,9 @@ async def upload_data(project_id: str, file: UploadFile,
         project_id=project_id
     )
 
+    full_file_path = file_path
+
+
     try:
         async with aiofiles.open(file_path, "wb") as f:
             while chunk := await file.read(app_settings.FILE_DEFAULT_CHUNK_SIZE):
@@ -51,6 +58,12 @@ async def upload_data(project_id: str, file: UploadFile,
                 "signal": ResponseSignal.FILE_UPLOAD_FAILED.value
             }
         )
+    
+    text = extract_text_from_file(full_file_path)
+    chunks = split_text_into_chunks(text)
+
+    await DataController.store_chunks_in_mongo(request.app.db, project_id, file_id, chunks)
+
 
     return JSONResponse(
             content={
@@ -58,3 +71,24 @@ async def upload_data(project_id: str, file: UploadFile,
                 "file_id": file_id
             }
         )        
+
+
+@data_router.post("/search/fulltext/{project_id}")
+async def full_text_search(request: Request, project_id: str, query: str = Query(...)):
+    results = await request.app.db["file_chunks"].find(
+        {
+            "project_id": project_id,
+            "$text": {"$search": query}
+        },
+        {
+            "score": {"$meta": "textScore"},
+            "chunk_text": 1,
+            "chunk_index": 1
+        }
+    ).sort([("score", {"$meta": "textScore"})]).to_list(length=10)
+
+    # Convert ObjectId to string
+    for r in results:
+        r["_id"] = str(r["_id"])
+
+    return {"results": results}

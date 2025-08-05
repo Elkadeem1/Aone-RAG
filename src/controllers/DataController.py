@@ -1,9 +1,12 @@
 from .BaseController import BaseController
 from .ProjectController import ProjectController
 from fastapi import UploadFile
-from Enums import ResponseSignal
+from enums import ResponseSignal
 import re
 import os
+from datetime import datetime
+from bson import ObjectId
+from typing import List
 
 class DataController(BaseController):
     
@@ -53,4 +56,18 @@ class DataController(BaseController):
         cleaned_file_name = cleaned_file_name.replace(" ", "_")
 
         return cleaned_file_name
+        
+    @staticmethod    
+    async def store_chunks_in_mongo(db, project_id: str, file_id: str, chunks: list[str]):
+        documents = []
+        for idx, chunk_text in enumerate(chunks):
+            documents.append({
+                "project_id": project_id,
+                "file_id": file_id,
+                "chunk_id": str(ObjectId()),
+                "chunk_text": chunk_text,
+                "chunk_index": idx,
+                "created_at": datetime.utcnow()
+            })
+        await db["file_chunks"].insert_many(documents)
 
